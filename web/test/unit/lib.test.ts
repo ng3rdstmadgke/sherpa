@@ -267,6 +267,38 @@ describe("すべてのタブを閉じる", () => {
   })
 })
 
+describe("タブの並べ替え", () => {
+  const f = (path: string) => ({ kind: "file" as const, path })
+  const paths = (l: ReturnType<typeof createLayout>, i = 0) => groups(l.root)[i].tabs.map((t) => (t.kind === "file" ? t.path : ""))
+  const three = () => ["a", "b", "c"].reduce((l, p) => openTab(l, f(p)), createLayout())
+
+  it("同じグループの中で、落としたタブの前後に入れる", () => {
+    const l = three()
+    const g = l.activeGroupId
+    expect(paths(moveTab(l, f("a"), g, g, "center", { key: "file:c", after: true }))).toEqual(["b", "c", "a"])
+    expect(paths(moveTab(l, f("c"), g, g, "center", { key: "file:a", after: false }))).toEqual(["c", "a", "b"])
+    expect(paths(moveTab(l, f("a"), g, g, "center", { key: "file:b", after: false }))).toEqual(["a", "b", "c"])
+    expect(groups(moveTab(l, f("a"), g, g, "center", { key: "file:c", after: true }).root)[0].activeKey).toBe("file:a")
+  })
+
+  it("自分自身に落としても、並びは変わらない", () => {
+    const l = three()
+    const g = l.activeGroupId
+    expect(paths(moveTab(l, f("b"), g, g, "center", { key: "file:b", after: true }))).toEqual(["a", "b", "c"])
+  })
+
+  it("別のグループへは、落としたタブの前後に入る。位置がなければ末尾", () => {
+    let l = three()
+    const g1 = l.activeGroupId
+    l = moveTab(l, f("c"), g1, g1, "right")
+    const g2 = l.activeGroupId
+    const x = moveTab(l, f("a"), g1, g2, "center", { key: "file:c", after: false })
+    expect(paths(x, 1)).toEqual(["a", "c"])
+    expect(paths(x, 0)).toEqual(["b"])
+    expect(paths(moveTab(l, f("a"), g1, g2, "center"), 1)).toEqual(["c", "a"])
+  })
+})
+
 describe("タブの表示のしかた", () => {
   const groupOf = (l: ReturnType<typeof createLayout>) => findGroup(l.root, l.activeGroupId)!
   it("表示のしかたはグループの中のタブで共有する。rev はタブごと", () => {

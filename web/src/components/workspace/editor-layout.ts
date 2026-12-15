@@ -180,12 +180,28 @@ export function closeAllTabs(): Layout {
   return createLayout()
 }
 
-// タブをグループへ移動する。zone が端なら、そのグループを分割して新しいグループを作る
-export function moveTab(layout: Layout, tab: DocTab, fromGroupId: string | null, toGroupId: string, zone: DropZone): Layout {
+// タブの落とす位置: key のタブの前 (after が false) か後ろ
+export type TabAt = { key: string; after: boolean }
+
+// key のタブを、at のタブの前後に置き直す (at のタブが見つからなければ、そのまま)
+function placeTab(g: Group, key: string, at: TabAt): Group {
+  const tab = g.tabs.find((t) => tabKey(t) === key)
+  if (!tab || at.key === key) return g
+  const rest = g.tabs.filter((t) => tabKey(t) !== key)
+  const idx = rest.findIndex((t) => tabKey(t) === at.key)
+  if (idx < 0) return g
+  rest.splice(at.after ? idx + 1 : idx, 0, tab)
+  return { ...g, tabs: rest }
+}
+
+// タブをグループへ移動する。zone が端なら、そのグループを分割して新しいグループを作る。
+// zone が中央で at があれば、そのタブの前後に入れる (同じグループなら並べ替え。at がなければ末尾)
+export function moveTab(layout: Layout, tab: DocTab, fromGroupId: string | null, toGroupId: string, zone: DropZone, at?: TabAt): Layout {
   const key = tabKey(tab)
   const from = fromGroupId ? findGroup(layout.root, fromGroupId) : undefined
   if (from && fromGroupId === toGroupId && (zone === "center" || from.tabs.length === 1)) {
-    return activateTab(layout, toGroupId, key)
+    const next = zone === "center" && at ? mapGroup(layout.root, toGroupId, (g) => placeTab(g, key, at)) : layout.root
+    return activateTab({ ...layout, root: next }, toGroupId, key)
   }
 
   let root = layout.root
@@ -193,7 +209,10 @@ export function moveTab(layout: Layout, tab: DocTab, fromGroupId: string | null,
   // 移したタブは、移した先のグループの表示に従う。分割して作ったグループは、元のグループの表示を引き継ぐ
   const moved = splitView(tab).tab
   if (zone === "center") {
-    root = mapGroup(root, toGroupId, (g) => addTab(g, moved))
+    root = mapGroup(root, toGroupId, (g) => {
+      const added = addTab(g, moved)
+      return at ? placeTab(added, key, at) : added
+    })
   } else {
     const g: Group = { type: "group", id: newId("g"), tabs: [moved], activeKey: key, view: (from ?? findGroup(root, toGroupId))?.view }
     root = insertBeside(root, toGroupId, g, zone)

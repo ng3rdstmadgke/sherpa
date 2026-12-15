@@ -2,7 +2,7 @@
 
 import { Fragment, useRef, useState } from "react"
 import { cn } from "cn"
-import { Columns2, CopyX, GitCommitHorizontal, GitCompare, Rows2, X } from "lucide-react"
+import { Columns2, GitCommitHorizontal, GitCompare, Rows2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
@@ -23,6 +23,7 @@ import {
   type Group,
   type Layout,
   type LayoutNode,
+  type TabAt,
 } from "./editor-layout"
 
 type Update = (fn: (l: Layout) => Layout) => void
@@ -37,14 +38,17 @@ type Ctx = {
   empty: React.ReactNode
   find: FindState | null
   onFindChange: (f: FindState | null) => void
-  // すべてのタブを閉じる (分割もなくす)
-  onCloseAll: () => void
+  // ドラッグ中のタブのキー (ドロップ位置の印を、自分自身の両隣には出さないために使う。dragover 中は中身を読めない)
+  dragKey: string | null
+  setDragKey: (key: string | null) => void
 }
 
-export function EditorArea(props: Ctx) {
+export function EditorArea(props: Omit<Ctx, "dragKey" | "setDragKey">) {
+  const [dragKey, setDragKey] = useState<string | null>(null)
+  const ctx = { ...props, dragKey, setDragKey }
   return (
     <div className="h-full">
-      <NodeView node={props.layout.root} ctx={props} />
+      <NodeView node={props.layout.root} ctx={ctx} />
     </div>
   )
 }
@@ -94,19 +98,24 @@ function readPayload(e: React.DragEvent): TabDragPayload | null {
 function GroupView({ group, ctx }: { group: Group; ctx: Ctx }) {
   const { layout, update } = ctx
   const [zone, setZone] = useState<DropZone | null>(null)
+  // タブの並べ替えで落とす位置 (タブの間の縦線で示す)
+  const [at, setAt] = useState<TabAt | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const find = ctx.find?.groupId === group.id ? ctx.find : null
   const isActiveGroup = layout.activeGroupId === group.id
   const isOnlyGroup = groups(layout.root).length === 1
-  const hasTabs = groups(layout.root).some((g) => g.tabs.length > 0)
   const active = group.tabs.find((t) => tabKey(t) === group.activeKey)
 
   const accepts = (e: React.DragEvent) => e.dataTransfer.types.includes(TAB_MIME)
-  const drop = (e: React.DragEvent, z: DropZone) => {
+  const drop = (e: React.DragEvent, z: DropZone, to?: TabAt) => {
     const p = readPayload(e)
+    ctx.setDragKey(null)
     setZone(null)
-    if (p) update((l) => moveTab(l, p.tab, p.fromGroupId, group.id, z))
+    setAt(null)
+    if (p) update((l) => moveTab(l, p.tab, p.fromGroupId, group.id, z, to))
   }
+  // タブバーの空いている所に落としたときは、末尾に入れる
+  const last = group.tabs[group.tabs.length - 1]
 
   return (
     <div className="flex h-full flex-col" onMouseDownCapture={() => !isActiveGroup && update((l) => focusGroup(l, group.id))}>
@@ -119,9 +128,12 @@ function GroupView({ group, ctx }: { group: Group; ctx: Ctx }) {
           setZone("center")
         }}
         onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) setZone(null)
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setZone(null)
+            setAt(null)
+          }
         }}
-        onDrop={(e) => drop(e, "center")}
+        onDrop={(e) => drop(e, "center", last && { key: tabKey(last), after: true })}
       >
         {/* 右クリックで、エクスプローラと同じメニュー (相対パスのコピー・ダウンロード) */}
         <TreeContextMenu className="flex min-w-0 flex-1 overflow-x-auto">
@@ -131,9 +143,19 @@ function GroupView({ group, ctx }: { group: Group; ctx: Ctx }) {
               tab={t}
               selected={tabKey(t) === group.activeKey}
               focused={isActiveGroup}
+              mark={at?.key === tabKey(t) && ctx.dragKey !== tabKey(t) ? (at.after ? "after" : "before") : null}
+              onDropAt={(e, after) => {
+                e.stopPropagation()
+                drop(e, "center", { key: tabKey(t), after })
+              }}
+              onDragAt={(after) => setAt((a) => (a?.key === tabKey(t) && a.after === after ? a : { key: tabKey(t), after }))}
               onSelect={() => update((l) => activateTab(l, group.id, tabKey(t)))}
               onClose={() => update((l) => closeTab(l, group.id, tabKey(t)))}
-              onDragStart={(e) => setTabDrag(e, { tab: t, fromGroupId: group.id })}
+              onDragStart={(e) => {
+                ctx.setDragKey(tabKey(t))
+                setTabDrag(e, { tab: t, fromGroupId: group.id })
+              }}
+              onDragEnd={() => ctx.setDragKey(null)}
             />
           ))}
         </TreeContextMenu>
@@ -147,11 +169,6 @@ function GroupView({ group, ctx }: { group: Group; ctx: Ctx }) {
                 <Rows2 className="size-3.5" />
               </IconButton>
             </>
-          )}
-          {hasTabs && (
-            <IconButton label="すべてのタブを閉じる (:qa)" onClick={ctx.onCloseAll}>
-              <CopyX className="size-3.5" />
-            </IconButton>
           )}
           {!isOnlyGroup && (
             <IconButton
@@ -210,9 +227,14 @@ function TabHeader(props: {
   tab: DocTab
   selected: boolean
   focused: boolean
+  // ドロップ位置の印 (このタブの前 / 後ろ)
+  mark: "before" | "after" | null
+  onDragAt: (after: boolean) => void
+  onDropAt: (e: React.DragEvent, after: boolean) => void
   onSelect: () => void
   onClose: () => void
   onDragStart: (e: React.DragEvent) => void
+  onDragEnd: () => void
 }) {
   const { tab, selected, focused } = props
   const label = tab.kind === "commit" ? tab.hash.slice(0, 7) : basename(tab.path)
@@ -224,6 +246,19 @@ function TabHeader(props: {
       data-tree-path={tab.kind === "commit" ? undefined : tab.path}
       data-tree-download={tab.kind === "file" ? "" : undefined}
       onDragStart={props.onDragStart}
+      onDragEnd={props.onDragEnd}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes(TAB_MIME)) return
+        e.preventDefault()
+        const r = e.currentTarget.getBoundingClientRect()
+        props.onDragAt(e.clientX > r.left + r.width / 2)
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes(TAB_MIME)) return
+        e.preventDefault()
+        const r = e.currentTarget.getBoundingClientRect()
+        props.onDropAt(e, e.clientX > r.left + r.width / 2)
+      }}
       onClick={props.onSelect}
       onAuxClick={(e) => e.button === 1 && props.onClose()}
       title={tab.kind === "commit" ? tab.hash : tab.kind === "diff" ? `${tab.path}\n${baseLabel(tab.base)}` : tab.path}
@@ -244,6 +279,7 @@ function TabHeader(props: {
       {tab.kind === "diff" && (
         <span className="text-xs text-muted-foreground">({tab.base.type === "uncommitted" ? "未コミット" : tab.base.branch})</span>
       )}
+      {props.mark && <span className={cn("pointer-events-none absolute inset-y-1 w-0.5 rounded bg-sky-500", props.mark === "after" ? "right-0" : "left-0")} />}
       <button
         onClick={(e) => {
           e.stopPropagation()

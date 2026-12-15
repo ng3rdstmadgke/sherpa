@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { cn } from "cn"
 import { useQueryClient } from "@tanstack/react-query"
-import { AlertTriangle, ChevronDown, Files, GitBranch, GitCompare, RefreshCw } from "lucide-react"
+import { AlertTriangle, ChevronDown, CopyX, Files, GitBranch, GitCompare, RefreshCw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
@@ -280,7 +280,16 @@ function WorkspaceBody(props: BodyProps) {
         <ComparePicker value={compare} onChange={setCompare} error={compareQuery.error} />
         <SpecPathsInput key={worktreeId} value={specInput} onChange={setSpecInput} count={specCount} />
         <WorktreeInfo project={project} worktree={worktree} compareBranch={compare.branch} ahead={ab.ahead} behind={ab.behind} />
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-0.5">
+          {/* 表示中のメニューのエディタ領域のタブをすべて閉じる (グループごとではなく、領域全体への操作) */}
+          {groups(layouts[view].root).some((g) => g.tabs.length > 0) && (
+            <Tooltip>
+              <TooltipTrigger render={<Button variant="ghost" size="icon-sm" onClick={() => closeAll(view)} aria-label="すべてのタブを閉じる" />}>
+                <CopyX className="size-4" />
+              </TooltipTrigger>
+              <TooltipContent>すべてのタブを閉じる (:qa)</TooltipContent>
+            </Tooltip>
+          )}
           <Tooltip>
             <TooltipTrigger render={<Button variant="ghost" size="icon-sm" className="relative" onClick={reload} />}>
               <RefreshCw className="size-4" />
@@ -351,7 +360,6 @@ function WorkspaceBody(props: BodyProps) {
                   update={updateView(id)}
                   actionsFor={actionsFor(id)}
                   empty={<EmptyState view={id} />}
-                  onCloseAll={() => closeAll(id)}
                   find={isActive && find?.view === id ? find : null}
                   onFindChange={(f) => setFind(f && { ...f, view: id })}
                 />
